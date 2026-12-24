@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-Hant"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>狗窩 · 頭像小抽屜</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#fff9f6;color:#533a40;font:16px/1.6 system-ui}
+main{max-width:510px;margin:auto;padding:32px 20px}header{background:repeating-linear-gradient(90deg,#ffffff60 0 12px,transparent 12px 24px),repeating-linear-gradient(#ffffff60 0 12px,transparent 12px 24px),#ffdce3;border-radius:24px;padding:22px}
+h1{font-size:25px;margin:0 0 12px}button,input{font:inherit;border:1px solid #ead6d3;background:white;border-radius:18px;color:inherit;padding:9px 15px;min-height:44px}
+button{cursor:pointer}button:active{transform:scale(.97)}button[aria-pressed=true],form button{background:var(--ink);color:white;border-color:transparent}
+nav,form,section{display:flex;gap:8px;align-items:center}nav button,input{flex:1;min-width:0}form{margin:18px 0 10px}
+small,p,a{font-size:14px;color:#765e62}a{display:block;padding:6px}#grid{display:grid;grid-template-columns:repeat(2,1fr);gap:15px}
+article{min-width:0;background:white;border-radius:20px;padding:8px;text-align:center;border:1px solid #efded8}
+img{width:100%;aspect-ratio:1;object-fit:cover;display:block;border-radius:15px;margin-bottom:8px;background:#f6eeeb}
+article button{width:100%;font-size:14px}section{flex-wrap:wrap}section button{font-size:14px}
+</style>
+<main>
+<header><small>他的手機　／　獨立試用版</small><h1>頭像小抽屜</h1>
+<nav><button id="lan">瀾</button><button id="ritsu">律</button></nav></header>
+<p id="hint"></p>
+<section><button id="auto">示範找圖</button><button id="take">接手搜尋</button><button id="saved">收藏</button></section>
+<form><input aria-label="搜尋關鍵字" maxlength="70" required><button>搜尋</button></form>
+<small>Openverse · CC0　只存在這台裝置，不會更換頭貼。</small>
+<p role="status" id="status"></p><div id="grid"></div>
+</main>
+<script type="module">
+const $=s=>document.querySelector(s)
+const profiles={lan:['瀾','black wolf','moon forest','black shepherd'],ritsu:['律','ginger cat','forest cat','green fern']}
+let who,request,mode
+const key=()=> 'doghouse.avatar.v1.'+who
+function read(){
+  try{return JSON.parse(localStorage.getItem(key()))||{items:[],history:[]}}
+  catch{return {items:[],history:[]}}
+}
+function write(data){
+  try{localStorage.setItem(key(),JSON.stringify(data));return true}
+  catch{$('#status').textContent='裝置無法儲存，請先允許網站儲存資料。';return false}
+}
+function stop(){
+  request?.abort()
+  request=null
+}
+function show(items,msg){
+  $('#status').textContent=msg
+  $('#grid').replaceChildren()
+  for(const item of items){
+    const card=document.createElement('article'),img=new Image(),btn=document.createElement('button'),link=document.createElement('a')
+    img.alt=item.title||'圖片預覽'
+    img.onerror=()=>img.alt='預覽失敗，請看出處'
+    img.src='https://api.openverse.org/v1/images/'+item.id+'/thumb/'
+    link.href='https://openverse.org/image/'+item.id
+    link.target='_blank';link.rel='noopener noreferrer';link.textContent='查看出處 ↗'
+    const exists=()=>read().items.some(i=>i.id===item.id)
+    const update=()=>btn.textContent=exists()?'移出收藏':'收藏到 '+profiles[who][0]+' 的抽屜'
+    btn.onclick=()=>{
+      const data=read()
+      if(exists())data.items=data.items.filter(i=>i.id!==item.id)
+      else if(data.items.length>=10){$('#status').textContent='已收滿 10 張，先挑一張移出再收藏吧。';return}
+      else data.items.unshift(item)
+      if(write(data)){update();if(mode==='saved')shelf()}
+    }
+    update();card.append(img,btn,link);$('#grid').append(card)
+  }
+}
+function shelf(){
+  stop();mode='saved'
+  const data=read()
+  show(data.items,profiles[who][0]+' 的收藏　'+data.items.length+'/10　·　最近搜尋：'+(data.history.join('、')||'尚無'))
+}
+function select(person){
+  who=person
+  document.body.style.setProperty('--ink',who==='lan'?'#595778':'#386957')
+  for(const id in profiles)$('#'+id).setAttribute('aria-pressed',String(who===id))
+  $('input').value=profiles[who][1]
+  $('#hint').textContent='示範用預設主題：'+profiles[who].slice(1).join(' / ')+'。這不是本人操作紀錄。'
+  shelf()
+}
+async function search(q,demo=false){
+  stop();mode='results'
+  const job=request=new AbortController()
+  const timeout=setTimeout(()=>job.abort(),15000)
+  $('input').value=q
+  show([],'正在找「'+q+'」…')
+  try{
+    const r=await fetch('https://api.openverse.org/v1/images/?'+new URLSearchParams({q,license:'cc0',page_size:6}),{signal:job.signal,credentials:'omit'})
+    if(!r.ok)throw Error(r.status)
+    const {results}=await r.json()
+    if(request!==job)return
+    const data=read()
+    data.history=[q,...data.history.filter(x=>x!==q)].slice(0,5)
+    const ok=write(data)
+    const rows=results.filter(i=>/^[a-f0-9-]{36}$/.test(i.id)).map(({id,title})=>({id,title}))
+    show(rows,(demo?'示範':'手動')+' · '+q+'　'+(rows.length?rows.length+' 張候選':'找不到，試試英文關鍵字')+(ok?'':' · 未能儲存紀錄'))
+  }catch(e){if(request===job)show([],e.message==='429'?'圖庫忙碌，稍後再試。':'圖庫連線失敗，請稍後重試。')}
+  finally{clearTimeout(timeout);if(request===job)request=null}
+}
+for(const id in profiles)$('#'+id).onclick=()=>select(id)
+$('#saved').onclick=shelf
+$('#auto').onclick=()=>{
+  const themes=profiles[who].slice(1)
+  search(themes[(themes.indexOf(read().history[0])+1)%themes.length],true)
+}
+$('#take').onclick=()=>{stop();$('#status').textContent='已接手，輸入想找的主題。';$('input').select()}
+$('form').onsubmit=e=>{e.preventDefault();const q=$('input').value.trim();if(q)search(q)}
+select('lan')
+</script></html>
